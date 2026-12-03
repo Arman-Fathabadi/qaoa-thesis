@@ -11,10 +11,25 @@ from src.maxcut import brute_force, cut_value
 
 # Transpile into standard 1q + CNOT gates so 2-qubit noise applies to every RZZ decomposition
 BASIS_GATES = ["h", "rx", "rz", "cx"]
+VALID_MODES = ("statevector", "shots", "noisy")
+
+
+def _validate_mode(mode):
+    if mode not in VALID_MODES:
+        raise ValueError(
+            f"Unsupported simulation mode {mode!r}. Expected one of {VALID_MODES}."
+        )
 
 
 def build_qaoa_circuit(G, gammas, betas, measure=False):
     """Build a depth-p QAOA circuit for Max-Cut on graph G."""
+    gammas = list(gammas)
+    betas = list(betas)
+    if len(gammas) != len(betas):
+        raise ValueError(
+            f"gammas and betas must have equal length; got {len(gammas)} and {len(betas)}."
+        )
+
     nodes = list(G.nodes)
     idx = {node: i for i, node in enumerate(nodes)}
     n = len(nodes)
@@ -59,6 +74,7 @@ def circuit_stats(G, p):
 def evaluate_cut(G, gammas, betas, mode="statevector", shots=2048,
                  noise_model=None, seed=42, opt_val=None, sim=None):
     """Evaluate expected Max-Cut value and optimal-cut hit rate for given angles."""
+    _validate_mode(mode)
     nodes = list(G.nodes)
     if mode == "statevector":
         qc = build_qaoa_circuit(G, gammas, betas, measure=False)
@@ -129,9 +145,22 @@ def _run_spsa(objective, x0, maxiter=50, seed=42, a=0.25, c=0.12):
 
 def optimize_qaoa(G, p=1, optimizer="COBYLA", mode="statevector", shots=2048,
                   noise_model=None, maxiter=60, seed=42, opt_val=None):
-    """Optimize QAOA parameters (gammas, betas) for Max-Cut on graph G."""
+    """Optimize QAOA parameters (gammas, betas) for Max-Cut on graph G.
+
+    Validates mode in ("statevector", "shots", "noisy") and raises ValueError
+    when the Max-Cut optimum is zero or non-positive (approximation ratio undefined).
+    In the returned dict, ``runtime_s`` measures optimizer runtime only (stopping
+    before final parameter scoring and circuit statistics), and ``evals`` counts
+    optimizer objective calls (excluding the one final scoring evaluation).
+    """
+    _validate_mode(mode)
     if opt_val is None:
         opt_val, _ = brute_force(G)
+    if opt_val <= 0:
+        raise ValueError(
+            f"Cannot compute Max-Cut approximation ratio when opt_val={opt_val!r} "
+            "(for example, an edgeless graph with zero optimal cut)."
+        )
 
     rng = np.random.default_rng(seed)
     x0 = rng.uniform(0.1, np.pi - 0.1, size=2 * p)
@@ -164,7 +193,7 @@ def optimize_qaoa(G, p=1, optimizer="COBYLA", mode="statevector", shots=2048,
         raise ValueError(f"Unsupported optimizer: {optimizer}")
     elapsed = time.perf_counter() - t0
 
-    # Fresh evaluation of the best parameters to avoid selection bias on noisy estimates
+    # Score selected parameters with a fresh simulator seed (independent same-graph shot sample)
     gammas, betas = best_params[:p], best_params[p:]
     final_cut, opt_prob = evaluate_cut(
         G, gammas, betas, mode=mode, shots=shots,

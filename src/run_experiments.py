@@ -252,27 +252,49 @@ def plot_depth_and_noise(rows):
 
 
 def plot_noise_sweep(rows):
-    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.2), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.9), sharey=True)
     colors = {1: "#1a73e8", 2: "#e37400", 3: "#d93025"}
 
+    norm_rows = [
+        {
+            "graph": r["graph"],
+            "p": int(r["p"]),
+            "p2": float(r["p2"]),
+            "mean_alpha": float(r["mean_alpha"]),
+            "std_alpha": float(r["std_alpha"]),
+            "cx_count": int(r["cx_count"]),
+        }
+        for r in rows
+    ]
+
     for ax, graph_name in zip(axes, ["G(6,0.6)", "G(8,0.5)"]):
-        depths = sorted({r["p"] for r in rows if r["graph"] == graph_name})
+        depths = sorted({r["p"] for r in norm_rows if r["graph"] == graph_name})
         for p in depths:
-            sub = [r for r in rows if r["graph"] == graph_name and r["p"] == p]
+            sub = sorted(
+                [r for r in norm_rows if r["graph"] == graph_name and r["p"] == p],
+                key=lambda r: r["p2"],
+            )
             ps = [r["p2"] for r in sub]
             ys = [r["mean_alpha"] for r in sub]
             es = [r["std_alpha"] for r in sub]
             cx = sub[0]["cx_count"]
             ax.errorbar(ps, ys, yerr=es, marker="o", capsize=3, linewidth=1.8,
                         color=colors[p], label=f"p={p} ({cx} CNOTs)")
-        ax.set_title(f"Noise Degradation on {graph_name}")
+        ax.set_title(f"Combined Noise Sweep on {graph_name}")
         ax.set_xlabel("2-qubit depolarizing error rate (p2)")
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8.5)
 
     axes[0].set_ylabel("Approximation ratio  α = <C> / C*")
     axes[0].set_ylim(0.5, 0.96)
-    fig.tight_layout()
+    caption = (
+        "At each graph and depth, angles were held fixed at the best values found across three ideal searches. "
+        "Single-qubit depolarizing noise was p1 = p2/10;\n"
+        "readout error was 0% at baseline (p2 = 0) and 2% at every positive p2 setting. "
+        "Error bars show SD across 3 simulator seeds (10, 11, 12; 2,048 shots/setting/seed)."
+    )
+    fig.tight_layout(rect=[0.0, 0.13, 1.0, 1.0])
+    fig.text(0.5, 0.02, caption, ha="center", va="bottom", fontsize=8.3, color="#333333")
     out = RESULTS_DIR / "fig_qaoa_noise_sweep.png"
     fig.savefig(out, dpi=180)
     plt.close(fig)
